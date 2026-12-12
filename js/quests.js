@@ -5,6 +5,7 @@ export function isRankUnlocked(playerRank, requiredRank) {
     const rIdx = RANK_ORDER.indexOf(requiredRank || "E");
     return pIdx !== -1 && rIdx !== -1 && pIdx >= rIdx;
 }
+
 export function createQuestSystem(player) {
     let nextQuestId = 1;
 
@@ -21,7 +22,8 @@ export function createQuestSystem(player) {
             xpReward: 150,
             goldReward: 100,
             completed: false,
-            claimed: false
+            claimed: false,
+            targetPos: { x: 45, y: 1, z: 75 }
         },
         {
             id: nextQuestId++,
@@ -35,7 +37,8 @@ export function createQuestSystem(player) {
             xpReward: 250,
             goldReward: 200,
             completed: false,
-            claimed: false
+            claimed: false,
+            targetPos: { x: -140, y: 2, z: 20 }
         },
         {
             id: nextQuestId++,
@@ -49,7 +52,8 @@ export function createQuestSystem(player) {
             xpReward: 500,
             goldReward: 350,
             completed: false,
-            claimed: false
+            claimed: false,
+            targetPos: { x: 110, y: 2, z: -35 }
         },
         {
             id: nextQuestId++,
@@ -63,7 +67,8 @@ export function createQuestSystem(player) {
             xpReward: 800,
             goldReward: 600,
             completed: false,
-            claimed: false
+            claimed: false,
+            targetPos: { x: -75, y: 4, z: -120 }
         },
         {
             id: nextQuestId++,
@@ -77,9 +82,41 @@ export function createQuestSystem(player) {
             xpReward: 1500,
             goldReward: 1200,
             completed: false,
-            claimed: false
+            claimed: false,
+            targetPos: { x: -140, y: 6, z: 40 }
         }
     ];
+
+    let trackedQuestId = quests[0]?.id ?? null;
+
+    function setTrackedQuest(questId) {
+        trackedQuestId = questId;
+        return getTrackedQuest();
+    }
+
+    function getTrackedQuest() {
+        return quests.find(q => q.id === trackedQuestId && !q.claimed) || null;
+    }
+
+    function getAvailableQuestsForRank(playerRank) {
+        return quests.filter(
+            q => !q.claimed && isRankUnlocked(playerRank, q.rank)
+        );
+    }
+
+    function syncTeamProgress(questId, objective, amount = 1) {
+        if (!Number.isFinite(amount) || amount <= 0) return;
+
+        quests.forEach(quest => {
+            const matchesQuest = questId ? quest.id === questId : quest.objective === objective;
+            if (!matchesQuest || quest.completed || quest.claimed) return;
+
+            quest.progress = Math.min(quest.target, quest.progress + amount);
+            if (quest.progress >= quest.target) {
+                quest.completed = true;
+            }
+        });
+    }
 
     function addQuest(data) {
         const quest = {
@@ -94,7 +131,8 @@ export function createQuestSystem(player) {
             xpReward: Math.max(0, data.xpReward || 0),
             goldReward: Math.max(0, data.goldReward || 0),
             completed: false,
-            claimed: false
+            claimed: false,
+            targetPos: data.targetPos || { x: 0, y: 1, z: 0 }
         };
 
         quests.push(quest);
@@ -200,6 +238,10 @@ export function createQuestSystem(player) {
         getActiveQuests,
         getCompletedQuests,
         getQuestById,
-        getQuestStats
+        getQuestStats,
+        setTrackedQuest,
+        getTrackedQuest,
+        getAvailableQuestsForRank,
+        syncTeamProgress
     };
 }
