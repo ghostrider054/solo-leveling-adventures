@@ -1,0 +1,61 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ISLAND MONARCH 3D</title>
+
+    <link rel="stylesheet" href="css/style.css">
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+        }
+    }
+    </script>
+</head>
+
+<body>
+    <div id="gameContainer"></div>
+
+    <div id="startScreen">
+        <h1>ISLAND MONARCH</h1>
+        <p>THE AWAKENING OF A MONARCH</p>
+        <button id="startBtn">ENTER THE WORLD</button>
+        <p class="controls">
+            WASD - Move | SHIFT - Sprint | M - Map<br>
+            Mouse - Look | LEFT CLICK - Attack
+        </p>
+    </div>
+
+    <div id="hud">
+        <div class="player-panel">
+            <h2>HUNTER STATUS</h2>
+            <p>Level: <span id="level">1</span></p>
+            <p>Rank: <span id="rank">E</span></p>
+
+            <p>HP</p>
+            <div class="bar">
+                <div id="hpBar"></div>
+            </div>
+
+            <p>Mana</p>
+            <div class="bar mana">
+                <div id="manaBar"></div>
+            </div>
+        </div>
+
+        <div id="location">CENTRAL HUNTER CITY</div>
+
+        <div id="message"></div>
+    </div>
+
+    <div id="crosshair">+</div>
+
+    <div id="interactionPrompt"></div>
+
+    <script type="module" src="js/main.js"></script>
+</body>
+</html>
