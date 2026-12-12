@@ -1,9 +1,13 @@
 import * as THREE from "three";
 
-export function createMonsterSystem(scene, player) {
+export function createMonsterSystem(scene, player, options = {}) {
     const monsterGroup = new THREE.Group();
     monsterGroup.name = "MonsterSystem";
     scene.add(monsterGroup);
+
+    const onMonsterDefeated = typeof options.onMonsterDefeated === "function"
+        ? options.onMonsterDefeated
+        : null;
 
     const monsterData = {
         goblin: {
@@ -324,36 +328,7 @@ export function createMonsterSystem(scene, player) {
         const base = monsterData[type];
 
         if (!base) {
-            console.warn(`Unknown monster type: ${type}`);
-            return null;
-        }
-
-        const elite = options.elite === true;
-
-        const multiplier = elite ? 2.5 : 1;
-
-        const data = {
-            ...base,
-            health: base.health * multiplier,
-            damage: base.damage * multiplier,
-            xp: base.xp * multiplier,
-            speed: base.speed * (elite ? 1.15 : 1)
-        };
-
-        const { group: mesh, parts } = createMonsterMesh(type, base);
-
-        mesh.position.set(
-            x,
-            getGroundHeight(x, z),
-            z
-        );
-
-        monsterGroup.add(mesh);
-
-        const monster = {
-            id: crypto.randomUUID(),
-            type,
-            name: elite ? `Elite ${base.name}` : base.name,
+            console.warn(`Unknown monster type: ${type}`); return null; }  const elite = options.elite === true; const hasFixedY = Number.isFinite(options.y); const spawnY = hasFixedY ? options.y : getGroundHeight(x, z);  const multiplier = elite ? 2.5 : 1;  const data = { ...base, health: base.health * multiplier, damage: base.damage * multiplier, xp: base.xp * multiplier, speed: base.speed * (elite ? 1.15 : 1) };  const { group: mesh, parts } = createMonsterMesh(type, base);  mesh.position.set( x, spawnY, z );  monsterGroup.add(mesh);  const monster = { id: crypto.randomUUID(), type, name: elite ? `Elite ${base.name}` : base.name,
             mesh,
             parts,
             baseScale: data.scale,
@@ -368,10 +343,12 @@ export function createMonsterSystem(scene, player) {
             attackTimer: 0,
             alive: true,
             elite,
+            isBoss: false,
+            fixedY: hasFixedY ? spawnY : null,
             respawnTimer: null,
             attackAnimation: 0,
             attackDuration: 0.35,
-            spawnPosition: new THREE.Vector3(x, 0, z),
+            spawnPosition: new THREE.Vector3(x, spawnY, z),
             phase: Math.random() * Math.PI * 2
         };
 
@@ -381,8 +358,8 @@ export function createMonsterSystem(scene, player) {
         return monster;
     }
 
-    function spawnBoss(x, z, name = "Dungeon Boss") {
-        const boss = spawnMonster("boss", x, z);
+    function spawnBoss(x, z, name = "Dungeon Boss", options = {}) {
+        const boss = spawnMonster("boss", x, z, options);
 
         if (boss) {
             boss.name = name;
@@ -432,7 +409,11 @@ export function createMonsterSystem(scene, player) {
             player.addGold(monster.isBoss ? 500 : monster.elite ? 100 : 20);
         }
 
-        monster.respawnTimer = 45;
+        monster.respawnTimer = monster.isBoss ? null : 45;
+
+        if (onMonsterDefeated) {
+            onMonsterDefeated(monster);
+        }
 
         console.log(
             `${monster.name} defeated! +${monster.xp} XP`
@@ -456,7 +437,6 @@ export function createMonsterSystem(scene, player) {
         const isMoving = distance > monster.attackRange && distance <= monster.detection;
         const swingFactor = Math.sin(monster.phase);
 
-        // Idle breathing & subtle head look
         const breathe = Math.sin(now * 3 + monster.phase) * 0.03;
         if (parts.body) {
             parts.body.scale.y = 1 + breathe;
@@ -466,7 +446,6 @@ export function createMonsterSystem(scene, player) {
             parts.head.rotation.y = Math.sin(now * 1.8 + monster.phase) * 0.15;
         }
 
-        // Walk cycle for legs and arms
         if (isMoving) {
             if (parts.leftLeg) parts.leftLeg.rotation.x = swingFactor * 0.65;
             if (parts.rightLeg) parts.rightLeg.rotation.x = -swingFactor * 0.65;
@@ -494,7 +473,6 @@ export function createMonsterSystem(scene, player) {
             }
         }
 
-        // Attack swing animation
         if (monster.attackAnimation > 0) {
             const duration = monster.attackDuration || 0.35;
             const attackProgress = THREE.MathUtils.clamp(
@@ -508,14 +486,12 @@ export function createMonsterSystem(scene, player) {
             if (parts.leftArm) parts.leftArm.rotation.x = slashAngle * 0.65;
         }
 
-        // Ice crystal spin & bob
         for (let i = 0; i < parts.crystals.length; i++) {
             const crystal = parts.crystals[i];
             crystal.rotation.y += deltaTime * 2.2;
             crystal.position.y = 2.6 + Math.sin(now * 3.5 + i) * 0.12;
         }
 
-        // Recover smoothly to baseScale after hit squash
         monster.mesh.scale.setScalar(
             THREE.MathUtils.lerp(monster.mesh.scale.x, baseScale, deltaTime * 8)
         );
@@ -532,14 +508,15 @@ export function createMonsterSystem(scene, player) {
         );
 
         const position = monster.mesh.position;
-        const groundY = getGroundHeight(position.x, position.z);
+        const groundY = Number.isFinite(monster.fixedY)
+            ? monster.fixedY
+            : getGroundHeight(position.x, position.z);
 
         const dx = playerPosition.x - position.x;
         const dz = playerPosition.z - position.z;
 
         const distance = Math.sqrt(dx * dx + dz * dz);
 
-        // Floating health bar faces the camera
         if (monster.healthBar) {
             monster.healthBar.visible =
                 distance < 35;
@@ -553,7 +530,6 @@ export function createMonsterSystem(scene, player) {
             }
         }
 
-        // Idle outside detection range
         if (distance > monster.detection) {
             position.y = groundY;
             monster.phase += deltaTime * 1.5;
@@ -561,10 +537,8 @@ export function createMonsterSystem(scene, player) {
             return;
         }
 
-        // Face the player
         monster.mesh.rotation.y = Math.atan2(dx, dz);
 
-        // Move towards player
         if (distance > monster.attackRange) {
             const direction = new THREE.Vector3(
                 dx,
@@ -575,7 +549,10 @@ export function createMonsterSystem(scene, player) {
             position.x += direction.x * monster.speed * deltaTime;
             position.z += direction.z * monster.speed * deltaTime;
 
-            const nextGroundY = getGroundHeight(position.x, position.z);
+            const nextGroundY = Number.isFinite(monster.fixedY)
+                ? monster.fixedY
+                : getGroundHeight(position.x, position.z);
+
             monster.phase += deltaTime * monster.speed * 1.4;
             position.y = nextGroundY + Math.abs(Math.sin(monster.phase)) * 0.025;
         } else {
@@ -621,7 +598,10 @@ export function createMonsterSystem(scene, player) {
                         monster.type,
                         monster.spawnPosition.x,
                         monster.spawnPosition.z,
-                        { elite: monster.elite }
+                        {
+                            elite: monster.elite,
+                            y: Number.isFinite(monster.fixedY) ? monster.fixedY : undefined
+                        }
                     );
 
                     if (replacement) {
@@ -651,18 +631,15 @@ export function createMonsterSystem(scene, player) {
             }
         }
 
-        // Elite enemies
         spawnMonster("goblin", -280, -20, { elite: true });
         spawnMonster("demon", 280, 20, { elite: true });
         spawnMonster("ice", -35, 280, { elite: true });
 
-        // World boss
         spawnBoss(310, 310, "Shadow Monarch's Guardian");
     }
 
     spawnRegionalMonsters();
 
-    // Remove a monster without giving rewards
     function removeMonster(monster) {
         if (!monster) return;
 

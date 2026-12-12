@@ -1,11 +1,11 @@
 import * as THREE from "three";
 
-import { createWorld, createQuestNavLine } from "./world.js";
+import { createWorld, createQuestNavLine, createTopRightMinimap } from "./world.js";
 import { createPlayer } from "./player.js";
 import { createControls } from "./controls.js";
 import { createCombat } from "./combat.js";
 import { createUI } from "./ui.js";
-import { createDungeonSystem } from "./dungeons.js";
+import { createDungeonSystem, CAVE_ORIGIN, BOSS_SPAWN_Z } from "./dungeons.js";
 import { createQuestSystem, RANK_ORDER } from "./quests.js";
 import { createInventory } from "./inventory.js";
 import { createSaveSystem } from "./saveSystem.js";
@@ -70,8 +70,11 @@ scene.add(sun);
 
 const world = createWorld(scene);
 const updateNavLine = createQuestNavLine(scene);
+const updateMinimap = createTopRightMinimap(world);
 
 const player = createPlayer(camera, world);
+let dungeonsRef = null;
+
 const doorSystem = createDoorSystem(scene, {
     getPlayerPos: () => player.getPosition(),
     onPromptChange: (promptText) => {
@@ -87,12 +90,208 @@ for (const cfg of world.getDoorConfigs?.() || []) {
 
 player.setObstacleProvider(() => [
     ...(world.getStaticObstacles?.() || []),
-    ...doorSystem.getColliders()
+    ...doorSystem.getColliders(),
+    ...(dungeonsRef?.getCaveColliders?.() || [])
 ]);
 
 const controls = createControls(camera);
 
 const combat = createCombat(scene, player, world);
+
+// --------------------------------------------------
+// SOLO LEVELING: ARISE (SHADOW EXTRACTION) SYSTEM
+// --------------------------------------------------
+
+const ARISE_MANA_COST = 35;
+const ARISE_COOLDOWN = 4.0;
+const MAX_SHADOW_SOLDIERS = 6;
+let ariseCooldownTimer = 0;
+let lastDefeatedSoul = null;
+const shadowSoldiers = [];
+
+const shadowBodyMat = new THREE.MeshStandardMaterial({
+    color: 0x0c071a,
+    emissive: 0x5b21b6,
+    emissiveIntensity: 1.4,
+    roughness: 0.35,
+    metalness: 0.7
+});
+
+const shadowEyeMat = new THREE.MeshBasicMaterial({
+    color: 0xc084fc
+});
+
+function createShadowSoldierMesh(scale = 1) {
+    const group = new THREE.Group();
+
+    const body = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.45, 0.85, 4, 8),
+        shadowBodyMat
+    );
+    body.position.y = 1.0;
+    group.add(body);
+
+    const head = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 12, 10),
+        shadowBodyMat
+    );
+    head.position.y = 1.82;
+    group.add(head);
+
+    for (const side of [-1, 1]) {
+        const eye = new THREE.Mesh(
+            new THREE.SphereGeometry(0.055, 8, 8),
+            shadowEyeMat
+        );
+        // Eyes face +Z to match atan2(dx, dz) forward facing
+        eye.position.set(side * 0.12, 1.86, 0.28);
+        group.add(eye);
+    }
+
+    group.scale.setScalar(scale);
+    return group;
+}
+
+function clampToArenaBounds(x, z, inCave) {
+    if (inCave) {
+        const dx = x - CAVE_ORIGIN.x;
+        const dz = z - CAVE_ORIGIN.z;
+        const r = Math.hypot(dx, dz);
+        const maxR = 34;
+        if (r > maxR && r > 0.0001) {
+            return {
+                x: CAVE_ORIGIN.x + (dx / r) * maxR,
+                z: CAVE_ORIGIN.z + (dz / r) * maxR
+            };
+        }
+        return { x, z };
+    }
+
+    const limit = (world?.worldRadius || 490) - 3;
+    const dist = Math.hypot(x, z);
+    if (dist > limit && dist > 0.0001) {
+        return {
+            x: (x / dist) * limit,
+            z: (z / dist) * limit
+        };
+    }
+    return { x, z };
+}
+
+function clearShadowSoldiers() {
+    for (const soldier of shadowSoldiers) {
+        if (soldier?.mesh) {
+            scene.remove(soldier.mesh);
+        }
+    }
+    shadowSoldiers.length = 0;
+}
+
+function triggerArise() {
+    if (ariseCooldownTimer > 0) {
+        ui.showMessage(`ARISE on cooldown (${ariseCooldownTimer.toFixed(1)}s).`);
+        return;
+    }
+
+    if (!lastDefeatedSoul) {
+        ui.showMessage("No defeated monster shadow available nearby to extract.");
+        return;
+    }
+
+    if (shadowSoldiers.length >= MAX_SHADOW_SOLDIERS) {
+        ui.showMessage(`Shadow Army cap reached (${MAX_SHADOW_SOLDIERS} shadows).`);
+        return;
+    }
+
+    if (typeof player.useMana === "function" && !player.useMana(ARISE_MANA_COST)) {
+        ui.showMessage(`Not enough mana for ARISE (${ARISE_MANA_COST} MP required).`);
+        return;
+    }
+
+    const pPos = player.getPosition();
+    const inCave = Boolean(dungeonsRef?.getActiveDungeon?.());
+    const clamped = clampToArenaBounds(pPos.x + 2, pPos.z + 2, inCave);
+    const scale = lastDefeatedSoul.isBoss ? 1.65 : 1.05;
+    const mesh = createShadowSoldierMesh(scale);
+    const groundY = inCave
+        ? CAVE_ORIGIN.y + 0.5
+        : (world.getHeight ? world.getHeight(clamped.x, clamped.z) : pPos.y - 2);
+    mesh.position.set(clamped.x, groundY, clamped.z);
+    scene.add(mesh);
+
+    shadowSoldiers.push({
+        name: `Shadow ${lastDefeatedSoul.name}`,
+        mesh,
+        attackDamage: Math.max(18, Math.round(player.getAttackPower() * (lastDefeatedSoul.isBoss ? 1.4 : 0.85))),
+        attackCooldown: 1.2,
+        attackTimer: 0,
+        scale
+    });
+
+    ariseCooldownTimer = ARISE_COOLDOWN;
+    const extractedName = lastDefeatedSoul.name;
+    lastDefeatedSoul = null;
+    ui.showMessage(`ARISE! Extracted Shadow ${extractedName} (${shadowSoldiers.length}/${MAX_SHADOW_SOLDIERS} active).`);
+}
+
+function updateShadowSoldiers(deltaTime) {
+    ariseCooldownTimer = Math.max(0, ariseCooldownTimer - deltaTime);
+    if (shadowSoldiers.length === 0) return;
+
+    const pPos = player.getPosition();
+    const inCave = Boolean(dungeonsRef?.getActiveDungeon?.());
+    const aliveMonsters = monsterSystem.getAliveMonsters?.() || [];
+
+    shadowSoldiers.forEach((soldier, idx) => {
+        soldier.attackTimer = Math.max(0, soldier.attackTimer - deltaTime);
+
+        let target = null;
+        let bestDist = 22;
+        for (const m of aliveMonsters) {
+            const dx = m.mesh.position.x - soldier.mesh.position.x;
+            const dz = m.mesh.position.z - soldier.mesh.position.z;
+            const d = Math.hypot(dx, dz);
+            if (d < bestDist) {
+                bestDist = d;
+                target = m;
+            }
+        }
+
+        let goalX;
+        let goalZ;
+        if (target) {
+            goalX = target.mesh.position.x;
+            goalZ = target.mesh.position.z;
+        } else {
+            const angle = (idx / Math.max(1, shadowSoldiers.length)) * Math.PI * 2 + performance.now() * 0.0006;
+            goalX = pPos.x + Math.cos(angle) * 3.5;
+            goalZ = pPos.z + Math.sin(angle) * 3.5;
+        }
+
+        const boundedGoal = clampToArenaBounds(goalX, goalZ, inCave);
+        const dx = boundedGoal.x - soldier.mesh.position.x;
+        const dz = boundedGoal.z - soldier.mesh.position.z;
+        const dist = Math.hypot(dx, dz);
+
+        if (dist > 2.2) {
+            const speed = 15;
+            soldier.mesh.position.x += (dx / dist) * speed * deltaTime;
+            soldier.mesh.position.z += (dz / dist) * speed * deltaTime;
+            soldier.mesh.rotation.y = Math.atan2(dx, dz);
+        } else if (target && soldier.attackTimer <= 0) {
+            monsterSystem.damageMonster(target, soldier.attackDamage);
+            soldier.attackTimer = soldier.attackCooldown;
+        }
+
+        const boundedPos = clampToArenaBounds(soldier.mesh.position.x, soldier.mesh.position.z, inCave);
+        soldier.mesh.position.x = boundedPos.x;
+        soldier.mesh.position.z = boundedPos.z;
+        soldier.mesh.position.y = inCave
+            ? CAVE_ORIGIN.y + 0.5
+            : (world.getHeight ? world.getHeight(boundedPos.x, boundedPos.z) : pPos.y - 2);
+    });
+}
+
 // MULTIPLAYER SYSTEM
 const multiplayer = createMultiplayer(scene, player);
 const inventory = createInventory(player);
@@ -103,17 +302,6 @@ const hunterProgression = {
     teamId: null,
     teammateId: null
 };
-
-const monsterPlayer = {
-    getPosition: () => player.getPosition(),
-    takeDamage: amount => player.takeDamage(amount),
-    gainExperience: amount => player.gainExperience(amount),
-    addGold: amount => inventory.addGold(amount),
-    world
-};
-
-const monsterSystem = createMonsterSystem(scene, monsterPlayer);
-combat.setMonsterSystem(monsterSystem);
 
 // DUNGEON MONSTER MANAGEMENT
 let dungeonMonsters = [];
@@ -132,69 +320,13 @@ function clearDungeonMonsters() {
     currentDungeonBoss = null;
 }
 
-function spawnDungeonWave(dungeon) {
-    clearDungeonMonsters();
-
-    const monsterTypes = {
-        goblin: ["goblin", "goblin", "wolf"],
-        spider: ["wolf", "wolf", "demon"],
-        demon: ["demon", "demon", "shadow"],
-        ice: ["ice", "ice", "shadow"],
-        shadow: ["shadow", "shadow", "demon"]
-    };
-
-    const types = monsterTypes[dungeon.type] || ["goblin"];
-
-    const positions = [
-        [-15, -12],
-        [15, -12],
-        [-12, 15],
-        [12, 15]
-    ];
-
-    for (let i = 0; i < types.length; i++) {
-        const [x, z] = positions[i];
-
-        const monster = monsterSystem.spawnMonster(
-            types[i],
-            x,
-            z
-        );
-
-        if (monster) {
-            dungeonMonsters.push(monster);
-        }
-    }
-
-    console.log(`${dungeon.name}: dungeon enemies spawned.`);
-}
-
-// Spawn boss after all normal monsters are defeated
-function updateDungeonProgress() {
-    const dungeon = dungeons.getActiveDungeon();
-
-    if (!dungeon || currentDungeonBoss) {
-        return;
-    }
-
-    const remainingMonsters = dungeonMonsters.filter(
-        monster => monster.alive
-    ).length;
-
-    if (remainingMonsters === 0) {
-        currentDungeonBoss = monsterSystem.spawnBoss(
-            0,
-            -25,
-            dungeon.boss
-        );
-
-        if (currentDungeonBoss) {
-            ui.showMessage(
-                `${dungeon.boss} has appeared!`
-            );
-        }
-    }
-}
+const monsterPlayer = {
+    getPosition: () => player.getPosition(),
+    takeDamage: amount => player.takeDamage(amount),
+    gainExperience: amount => player.gainExperience(amount),
+    addGold: amount => inventory.addGold(amount),
+    world
+};
 
 // Give quests access to inventory gold rewards.
 const questPlayer = {
@@ -204,21 +336,122 @@ const questPlayer = {
 
 const quests = createQuestSystem(questPlayer);
 
+const monsterSystem = createMonsterSystem(scene, monsterPlayer, {
+    onMonsterDefeated: (monster) => {
+        hunterProgression.kills += 1;
+        lastDefeatedSoul = {
+            name: monster.name || "Monster",
+            isBoss: Boolean(monster.isBoss)
+        };
+
+        const killKind = monster.isBoss ? "boss" : monster.elite ? "elite" : "normal";
+        quests.recordMonsterKill(killKind);
+
+        const activeDungeon = dungeonsRef?.getActiveDungeon?.();
+        if (activeDungeon) {
+            const remainingHallMonsters = dungeonMonsters.filter(m => m.alive);
+            if (remainingHallMonsters.length === 0 && !dungeonsRef.isBossRoomUnlocked?.()) {
+                dungeonsRef.unlockBossRoom?.();
+                ui.showMessage("All hall monsters defeated! Approach the Boss Door and press [G] to unlock/open.");
+            }
+
+            if (monster.isBoss) {
+                dungeonsRef.markBossDefeated();
+            }
+        }
+    }
+});
+combat.setMonsterSystem(monsterSystem);
+
+function spawnDungeonWave(dungeon) {
+    clearDungeonMonsters();
+
+    const monsterTypes = {
+        goblin: ["goblin", "goblin", "wolf"],
+        spider: ["ant", "wolf", "demon"],
+        demon: ["demon", "ant", "shadow"],
+        ice: ["ice", "ice", "shadow"],
+        shadow: ["shadow", "ant", "demon"]
+    };
+
+    const types = monsterTypes[dungeon.type] || ["goblin"];
+    const caveY = CAVE_ORIGIN.y + 0.5;
+
+    const offsets = [
+        [-12, -8],
+        [12, -8],
+        [-10, 6],
+        [10, 6]
+    ];
+
+    for (let i = 0; i < types.length; i++) {
+        const [ox, oz] = offsets[i];
+        const monster = monsterSystem.spawnMonster(
+            types[i],
+            CAVE_ORIGIN.x + ox,
+            CAVE_ORIGIN.z + oz,
+            { y: caveY }
+        );
+
+        if (monster) {
+            dungeonMonsters.push(monster);
+        }
+    }
+
+    currentDungeonBoss = monsterSystem.spawnBoss(
+        CAVE_ORIGIN.x,
+        BOSS_SPAWN_Z,
+        dungeon.boss,
+        { y: caveY }
+    );
+
+    console.log(`${dungeon.name}: cave monsters and ${dungeon.boss} spawned.`);
+}
+
+function updateDungeonProgress() {
+    const dungeon = dungeons.getActiveDungeon();
+    if (!dungeon) return;
+
+    const pState = player.getState?.();
+    if (pState && pState.hp <= 0) {
+        clearShadowSoldiers();
+        clearDungeonMonsters();
+        dungeons.exitDungeon({ force: true });
+        if (typeof player.heal === "function") {
+            player.heal(pState.maxHp || 100);
+        }
+        ui.showMessage("You fell in the dungeon cave! Returned to the overworld.");
+        return;
+    }
+
+    if (currentDungeonBoss && !currentDungeonBoss.alive) {
+        dungeons.markBossDefeated();
+        clearShadowSoldiers();
+        clearDungeonMonsters();
+        dungeons.exitDungeon({ force: true });
+        ui.showMessage(`${dungeon.boss} defeated! Teleported back from the cave.`);
+    }
+}
+
 const dungeonPlayer = {
     camera,
     getPosition: () => player.getPosition(),
-    setPosition: position => {
-        if (position instanceof THREE.Vector3) {
-            return player.setPosition(position.x, position.y, position.z);
+    setPosition: (xOrPos, y, z) => {
+        if (typeof xOrPos === "number" && Number.isFinite(xOrPos)) {
+            return player.setPosition(xOrPos, y, z);
         }
-        if (position && typeof position === "object") {
-            return player.setPosition(position.x, position.y, position.z);
+        if (xOrPos instanceof THREE.Vector3) {
+            return player.setPosition(xOrPos.x, xOrPos.y, xOrPos.z);
+        }
+        if (xOrPos && typeof xOrPos === "object") {
+            return player.setPosition(xOrPos.x, xOrPos.y, xOrPos.z);
         }
         return false;
     }
 };
 
 const dungeons = createDungeonSystem(scene, dungeonPlayer);
+dungeonsRef = dungeons;
 
 const saveSystem = createSaveSystem();
 
@@ -228,7 +461,15 @@ const ui = createUI();
 // ADVENTURE CLUB, HUNTERS ASSOCIATION & CO-OP TEAM
 // --------------------------------------------------
 
+function syncHunterRank() {
+    const pRank = player.getState?.()?.rank;
+    if (pRank && RANK_ORDER.indexOf(pRank) > RANK_ORDER.indexOf(hunterProgression.rank)) {
+        hunterProgression.rank = pRank;
+    }
+}
+
 function assignWaiterQuest() {
+    syncHunterRank();
     const available = quests.getAvailableQuestsForRank(hunterProgression.rank);
     if (!available.length) {
         ui.showMessage(`Waiter: No new ${hunterProgression.rank}-Rank quests available.`);
@@ -248,6 +489,7 @@ function assignWaiterQuest() {
 }
 
 function assessHunterRank() {
+    syncHunterRank();
     const rankIndex = RANK_ORDER.indexOf(hunterProgression.rank);
     const nextRank = RANK_ORDER[rankIndex + 1];
     const completedCount = quests.getCompletedQuests().length;
@@ -282,6 +524,7 @@ function getNearbyRemotePlayerId(maxDist = 6) {
             return peerId;
         }
     }
+
     return null;
 }
 
@@ -323,8 +566,11 @@ const startButton = document.getElementById("startBtn");
 function startGame() {
     if (gameStarted) return;
 
+    if (typeof window.getHunterCustomization === "function" && typeof player.setAppearance === "function") {
+        player.setAppearance(window.getHunterCustomization());
+    }
+
     gameStarted = true;
-    // Connect to multiplayer server
     multiplayer.connect("wss://solo-leveling-adventures.onrender.com/ws");
 
     if (startScreen) {
@@ -342,7 +588,6 @@ function startGame() {
 
 startButton?.addEventListener("click", startGame);
 
-// Prevent right-click browser menu
 renderer.domElement.addEventListener("contextmenu", (event) => {
     event.preventDefault();
 });
@@ -352,20 +597,19 @@ renderer.domElement.addEventListener("contextmenu", (event) => {
 // --------------------------------------------------
 
 function saveCurrentGame() {
+    const pState = player.getState();
     const saveResult = saveSystem.saveGame({
         player: {
-            ...player.getState(),
+            ...pState,
+            appearance: pState.appearance || player.getAppearance?.(),
             position: {
                 x: camera.position.x,
                 y: camera.position.y,
                 z: camera.position.z
             }
         },
-
         inventory: inventory.getState(),
-
         quests: quests.getQuests(),
-
         world: {
             activeDungeon: dungeons.getActiveDungeon()?.name || null
         }
@@ -392,16 +636,12 @@ window.addEventListener("keydown", event => {
 
     const key = event.key.toLowerCase();
 
-    // E: Co-op team near another player, or enter/exit a dungeon
+    // E: Co-op team near another player, or enter dungeon cave (exit only on boss kill or death)
     if (key === "e") {
         const activeDungeon = dungeons.getActiveDungeon();
 
         if (activeDungeon) {
-            clearDungeonMonsters();
-
-            dungeons.exitDungeon();
-
-            ui.showMessage("You left the dungeon.");
+            ui.showMessage(`Defeat ${activeDungeon.boss} to escape the cave!`);
         } else if (!tryFormNearbyTeam()) {
             const nearbyDungeon = dungeons.getNearbyDungeon();
 
@@ -409,10 +649,10 @@ window.addEventListener("keydown", event => {
                 const entered = dungeons.enterDungeon(nearbyDungeon);
 
                 if (entered) {
+                    quests.recordDungeonExplored();
                     spawnDungeonWave(nearbyDungeon);
-
                     ui.showMessage(
-                        `Entered ${nearbyDungeon.name}!`
+                        `Teleported into ${nearbyDungeon.name}! Defeat ${nearbyDungeon.boss} to return.`
                     );
                 }
             } else {
@@ -472,9 +712,18 @@ window.addEventListener("keydown", event => {
         );
     }
 
-    // G: Open or close nearby door
+    // G: Toggle dungeon boss door or nearby door/gate
     if (key === "g") {
+        if (dungeons.getActiveDungeon() && dungeons.isNearBossDoor()) {
+            const res = dungeons.toggleBossDoor();
+            if (res?.handled && res.message) {
+                ui.showMessage(res.message);
+            }
+            return;
+        }
+
         const nearest = doorSystem.getNearestDoor(camera.position);
+
         if (doorSystem.interact()) {
             ui.showMessage(nearest?.isOpen ? "Door closed." : "Door opened.");
         }
@@ -483,6 +732,11 @@ window.addEventListener("keydown", event => {
     // M: Toggle map
     if (key === "m") {
         ui.toggleMap();
+    }
+
+    // R: Solo Leveling - ARISE (Shadow Extraction)
+    if (key === "r") {
+        triggerArise();
     }
 });
 
@@ -520,25 +774,43 @@ function updateGame(deltaTime) {
 
     player.update(deltaTime, input);
 
-    world.update(deltaTime, camera.position);
+    if (!dungeons.getActiveDungeon()) {
+        world.update(deltaTime, camera.position);
+    }
 
     combat.update(deltaTime);
-
+    updateShadowSoldiers(deltaTime);
     monsterSystem.update(deltaTime);
-
     updateDungeonProgress();
-
     multiplayer.update(deltaTime);
-
     dungeons.update(deltaTime);
-
     doorSystem.update(deltaTime);
 
     updateNavLine(player.getPosition(), quests.getTrackedQuest(), world.getHeight);
+    updateMinimap(player.getPosition(), camera.rotation.y);
 
-    ui.update(player.getState());
+    const pState = player.getState();
+    syncHunterRank();
+    ui.update(pState);
 
-    const regionName = world.getRegionName(camera.position);
+    if (typeof window.updatePowerHotbar === "function") {
+        const cooldowns = combat.getCooldowns?.() || { normal: 0, mana: 0 };
+
+        window.updatePowerHotbar({
+            normalCooldown: cooldowns.normal,
+            manaCooldown: cooldowns.mana,
+            ariseCooldown: ariseCooldownTimer,
+            shadowCount: shadowSoldiers.length,
+            mana: pState.mana,
+            manaCost: 25,
+            ariseManaCost: ARISE_MANA_COST
+        });
+    }
+
+    const activeDungeon = dungeons.getActiveDungeon();
+    const regionName = activeDungeon
+        ? `${activeDungeon.name} (Cave)`
+        : world.getRegionName(camera.position);
 
     const locationElement = document.getElementById("location");
 
@@ -595,9 +867,11 @@ window.addEventListener("resize", () => {
 
 window.addEventListener("beforeunload", () => {
     if (gameStarted) {
+        const pState = player.getState();
         saveSystem.saveGame({
             player: {
-                ...player.getState(),
+                ...pState,
+                appearance: pState.appearance || player.getAppearance?.(),
                 position: {
                     x: camera.position.x,
                     y: camera.position.y,
@@ -612,9 +886,3 @@ window.addEventListener("beforeunload", () => {
 });
 
 console.log("SOLO LEVELING GAME INITIALIZED");
-console.log("World:", world);
-console.log("Player:", player);
-console.log("Combat:", combat);
-console.log("Inventory:", inventory);
-console.log("Quests:", quests);
-console.log("Dungeons:", dungeons);

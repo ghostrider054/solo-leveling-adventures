@@ -1,4 +1,3 @@
-
 import * as THREE from "three";
 
 export function createMultiplayer(scene, player) {
@@ -17,11 +16,22 @@ export function createMultiplayer(scene, player) {
     let lastError = "";
 
     let serverUrl = "wss://solo-leveling-adventures.onrender.com/ws";
+
     // --------------------------------------------------
-    // SHADOW HUNTER MATERIALS
+    // CHARACTER MATERIALS (CUSTOMIZABLE)
     // --------------------------------------------------
 
-    function createMaterials() {
+    function createMaterials(appearance = {}) {
+        const skinHex = /^#[0-9a-fA-F]{6}$/.test(appearance.skinColor || "")
+            ? appearance.skinColor
+            : "#b98d79";
+        const hairHex = /^#[0-9a-fA-F]{6}$/.test(appearance.hairColor || "")
+            ? appearance.hairColor
+            : "#080912";
+        const auraHex = /^#[0-9a-fA-F]{6}$/.test(appearance.auraColor || "")
+            ? appearance.auraColor
+            : "#762aff";
+
         return {
             armour: new THREE.MeshStandardMaterial({
                 color: 0x101321,
@@ -41,24 +51,24 @@ export function createMultiplayer(scene, player) {
             }),
 
             skin: new THREE.MeshStandardMaterial({
-                color: 0xb98d79,
+                color: new THREE.Color(skinHex),
                 roughness: 0.85
             }),
 
             hair: new THREE.MeshStandardMaterial({
-                color: 0x080912,
+                color: new THREE.Color(hairHex),
                 roughness: 0.6
             }),
 
-            purple: new THREE.MeshStandardMaterial({
-                color: 0x762aff,
-                emissive: 0x5a12ff,
+            accent: new THREE.MeshStandardMaterial({
+                color: new THREE.Color(auraHex),
+                emissive: new THREE.Color(auraHex).multiplyScalar(0.75),
                 emissiveIntensity: 2
             }),
 
             eye: new THREE.MeshStandardMaterial({
                 color: 0xffffff,
-                emissive: 0x9d45ff,
+                emissive: new THREE.Color(auraHex).lerp(new THREE.Color(0xffffff), 0.35),
                 emissiveIntensity: 4
             }),
 
@@ -132,43 +142,108 @@ export function createMultiplayer(scene, player) {
     }
 
     // --------------------------------------------------
-    // SHADOW HUNTER CHARACTER
+    // CUSTOMIZABLE HUNTER CHARACTER (MALE / FEMALE + HAIR)
     // --------------------------------------------------
 
-    function createPlayerAppearance(name) {
-        const group = new THREE.Group();
+    function addHair(group, hairMat, hairStyle, isFemale) {
+        const style = hairStyle || (isFemale ? "long" : "spiky");
 
-        const materials = createMaterials();
-
-        // BODY / CHEST ARMOUR
+        // Base hair cap
         addPart(
             group,
-            new THREE.CapsuleGeometry(0.38, 0.75, 5, 10),
+            new THREE.SphereGeometry(0.29, 16, 12),
+            hairMat,
+            0, 2.27, 0.015
+        );
+
+        if (style === "spiky") {
+            for (let i = 0; i < 5; i++) {
+                const spike = addPart(
+                    group,
+                    new THREE.ConeGeometry(0.09, 0.32, 6),
+                    hairMat,
+                    -0.18 + i * 0.09,
+                    2.47,
+                    -0.04
+                );
+                spike.rotation.z = (i - 2) * 0.22;
+            }
+        } else if (style === "short") {
+            addPart(
+                group,
+                new THREE.BoxGeometry(0.56, 0.14, 0.56),
+                hairMat,
+                0, 2.34, 0.02
+            );
+        } else if (style === "long") {
+            const backHair = addPart(
+                group,
+                new THREE.BoxGeometry(0.52, 0.78, 0.22),
+                hairMat,
+                0, 1.92, 0.16
+            );
+            backHair.rotation.x = 0.08;
+
+            for (const side of [-1, 1]) {
+                addPart(
+                    group,
+                    new THREE.BoxGeometry(0.11, 0.52, 0.18),
+                    hairMat,
+                    side * 0.25, 2.02, 0.03
+                );
+            }
+        } else if (style === "ponytail") {
+            const tail = addPart(
+                group,
+                new THREE.ConeGeometry(0.13, 0.65, 8),
+                hairMat,
+                0, 2.06, 0.28
+            );
+            tail.rotation.x = 0.55;
+        }
+    }
+
+    function createPlayerAppearance(name, customAppearance = {}) {
+        const group = new THREE.Group();
+
+        const isFemale = customAppearance.gender === "female";
+        const shoulderScaleX = isFemale ? 0.86 : 1.05;
+        const torsoRadius = isFemale ? 0.33 : 0.38;
+        const limbScale = isFemale ? 0.88 : 1.0;
+
+        const materials = createMaterials(customAppearance);
+
+        // BODY / CHEST ARMOUR
+        const torso = addPart(
+            group,
+            new THREE.CapsuleGeometry(torsoRadius, 0.72, 5, 10),
             materials.armour,
             0, 1.35, 0
         );
+        torso.scale.x = shoulderScaleX;
 
         // LONG DARK COAT
-        addPart(
+        const coatBack = addPart(
             group,
-            new THREE.BoxGeometry(0.78, 0.85, 0.16),
+            new THREE.BoxGeometry(isFemale ? 0.68 : 0.78, 0.85, 0.16),
             materials.coat,
             0, 0.85, 0.12
         );
+        coatBack.visible = !isFemale;
 
         // COAT SIDE PANELS
         const leftCoat = addPart(
             group,
-            new THREE.BoxGeometry(0.28, 0.95, 0.12),
+            new THREE.BoxGeometry(0.26, 0.92, 0.12),
             materials.coat,
-            -0.29, 0.85, 0.1
+            isFemale ? -0.24 : -0.29, 0.85, 0.1
         );
 
         const rightCoat = addPart(
             group,
-            new THREE.BoxGeometry(0.28, 0.95, 0.12),
+            new THREE.BoxGeometry(0.26, 0.92, 0.12),
             materials.coat,
-            0.29, 0.85, 0.1
+            isFemale ? 0.24 : 0.29, 0.85, 0.1
         );
 
         leftCoat.rotation.z = 0.08;
@@ -178,24 +253,25 @@ export function createMultiplayer(scene, player) {
         addPart(
             group,
             new THREE.OctahedronGeometry(0.12),
-            materials.purple,
-            0, 1.52, -0.37
+            materials.accent,
+            0, 1.52, isFemale ? -0.32 : -0.37
         );
 
         // BELT
-        addPart(
+        const belt = addPart(
             group,
-            new THREE.BoxGeometry(0.76, 0.12, 0.43),
+            new THREE.BoxGeometry(isFemale ? 0.62 : 0.76, 0.12, 0.4),
             materials.metal,
             0, 0.98, 0
         );
+        belt.scale.x = isFemale ? 0.92 : 1;
 
         // BELT GEM
         addPart(
             group,
             new THREE.OctahedronGeometry(0.09),
-            materials.purple,
-            0, 0.99, -0.23
+            materials.accent,
+            0, 0.99, -0.21
         );
 
         // HEAD
@@ -206,27 +282,8 @@ export function createMultiplayer(scene, player) {
             0, 2.12, 0
         );
 
-        // DARK HAIR
-        addPart(
-            group,
-            new THREE.SphereGeometry(0.29, 16, 12),
-            materials.hair,
-            0, 2.29, 0.015
-        );
-
-        // HAIR SPIKES
-        for (let i = 0; i < 5; i++) {
-            const spike = addPart(
-                group,
-                new THREE.ConeGeometry(0.09, 0.32, 6),
-                materials.hair,
-                -0.18 + i * 0.09,
-                2.47,
-                -0.04
-            );
-
-            spike.rotation.z = (i - 2) * 0.22;
-        }
+        // HAIR
+        addHair(group, materials.hair, customAppearance.hairStyle, isFemale);
 
         // GLOWING EYES
         addPart(
@@ -243,72 +300,74 @@ export function createMultiplayer(scene, player) {
             0.105, 2.16, -0.245
         );
 
-        // SHOULDER ARMOUR
+        // SHOULDERS, ARMS, LEGS & BOOTS
+        const armOffsetX = isFemale ? 0.44 : 0.52;
+        const legOffsetX = isFemale ? 0.16 : 0.19;
+
         for (const side of [-1, 1]) {
             const shoulder = addPart(
                 group,
-                new THREE.SphereGeometry(0.25, 12, 10),
+                new THREE.SphereGeometry(0.23 * limbScale, 12, 10),
                 materials.metal,
-                side * 0.47, 1.72, 0
+                side * (armOffsetX - 0.04), 1.72, 0
             );
+            shoulder.scale.set(1.15, 0.78, 0.95);
 
-            shoulder.scale.set(1.2, 0.8, 1);
-
-            // UPPER ARMS
-            addPart(
+            const upperArm = addPart(
                 group,
-                new THREE.CapsuleGeometry(0.12, 0.43, 4, 8),
+                new THREE.CapsuleGeometry(0.11 * limbScale, 0.42, 4, 8),
                 materials.armour,
-                side * 0.52, 1.35, 0
+                side * armOffsetX, 1.35, 0
             );
+            upperArm.scale.setScalar(limbScale);
 
-            // FOREARMS
-            addPart(
+            const forearm = addPart(
                 group,
-                new THREE.CapsuleGeometry(0.11, 0.35, 4, 8),
+                new THREE.CapsuleGeometry(0.1 * limbScale, 0.34, 4, 8),
                 materials.metal,
-                side * 0.56, 0.99, -0.02
+                side * (armOffsetX + 0.04), 0.99, -0.02
             );
+            forearm.scale.setScalar(limbScale);
 
-            // GLOVES
-            addPart(
+            const glove = addPart(
                 group,
-                new THREE.SphereGeometry(0.13, 12, 10),
+                new THREE.SphereGeometry(0.12 * limbScale, 12, 10),
                 materials.boot,
-                side * 0.56, 0.77, -0.02
+                side * (armOffsetX + 0.04), 0.77, -0.02
             );
+            glove.scale.setScalar(limbScale);
 
-            // LEGS
-            addPart(
+            const leg = addPart(
                 group,
-                new THREE.CapsuleGeometry(0.15, 0.43, 4, 8),
+                new THREE.CapsuleGeometry(0.14 * limbScale, 0.43, 4, 8),
                 materials.armour,
-                side * 0.19, 0.38, 0
+                side * legOffsetX, 0.38, 0
             );
+            leg.scale.setScalar(limbScale);
 
-            // BOOTS
-            addPart(
+            const boot = addPart(
                 group,
-                new THREE.BoxGeometry(0.29, 0.2, 0.42),
+                new THREE.BoxGeometry(0.26 * limbScale, 0.2, 0.4),
                 materials.boot,
-                side * 0.19, 0.12, -0.07
+                side * legOffsetX, 0.12, -0.07
             );
+            boot.scale.setScalar(limbScale);
 
-            // BOOT METAL DETAIL
-            addPart(
+            const bootDetail = addPart(
                 group,
-                new THREE.BoxGeometry(0.3, 0.06, 0.08),
+                new THREE.BoxGeometry(0.27 * limbScale, 0.06, 0.08),
                 materials.metal,
-                side * 0.19, 0.18, -0.26
+                side * legOffsetX, 0.18, -0.25
             );
+            bootDetail.scale.setScalar(limbScale);
         }
 
-        // PURPLE ENERGY RING
+        // ENERGY RING
         const aura = new THREE.Mesh(
             new THREE.TorusGeometry(0.75, 0.035, 8, 40),
             new THREE.MeshStandardMaterial({
-                color: 0x9b35ff,
-                emissive: 0x721cff,
+                color: materials.accent.color.clone(),
+                emissive: materials.accent.emissive.clone(),
                 emissiveIntensity: 2.5,
                 transparent: true,
                 opacity: 0.75
@@ -326,7 +385,7 @@ export function createMultiplayer(scene, player) {
             const particle = new THREE.Mesh(
                 new THREE.SphereGeometry(0.055, 8, 8),
                 new THREE.MeshBasicMaterial({
-                    color: 0xa64dff
+                    color: materials.accent.color.clone()
                 })
             );
 
@@ -385,8 +444,14 @@ export function createMultiplayer(scene, player) {
 
         removeRemotePlayer(remotePlayer.id);
 
+        const customAppearance =
+            remotePlayer.appearance ||
+            player.getAppearance?.() ||
+            {};
+
         const appearance = createPlayerAppearance(
-            remotePlayer.name || "Hunter"
+            remotePlayer.name || "Hunter",
+            customAppearance
         );
 
         const position = remotePlayer.position || {
@@ -408,6 +473,7 @@ export function createMultiplayer(scene, player) {
         remotePlayers.set(remotePlayer.id, {
             id: remotePlayer.id,
             name: remotePlayer.name || "Hunter",
+            appearance: customAppearance,
 
             mesh: appearance.group,
             aura: appearance.aura,
@@ -456,13 +522,37 @@ export function createMultiplayer(scene, player) {
     }
 
     // --------------------------------------------------
-    // UPDATE REMOTE POSITION
+    // UPDATE REMOTE POSITION & APPEARANCE
     // --------------------------------------------------
 
     function updateRemotePosition(message) {
         const remote = remotePlayers.get(message.playerId);
 
-        if (!remote || !message.position) return;
+        if (!remote) return;
+
+        if (message.appearance && typeof message.appearance === "object") {
+            const prev = remote.appearance || {};
+            const next = message.appearance;
+            const changed =
+                prev.gender !== next.gender ||
+                prev.hairStyle !== next.hairStyle ||
+                prev.hairColor !== next.hairColor ||
+                prev.skinColor !== next.skinColor ||
+                prev.auraColor !== next.auraColor;
+
+            if (changed) {
+                const pos = remote.mesh.position.clone();
+                addRemotePlayer({
+                    id: remote.id,
+                    name: remote.name,
+                    position: { x: pos.x, y: pos.y + 2, z: pos.z },
+                    appearance: next
+                });
+                return;
+            }
+        }
+
+        if (!message.position) return;
 
         const { x, y, z } = message.position;
 
@@ -558,10 +648,7 @@ export function createMultiplayer(scene, player) {
                 break;
 
             default:
-                console.log(
-                    "Unknown server message:",
-                    message.type
-                );
+                break;
         }
     }
 
@@ -648,7 +735,8 @@ export function createMultiplayer(scene, player) {
 
         return send({
             type: "create_room",
-            name: playerName
+            name: playerName,
+            appearance: player.getAppearance?.() || null
         });
     }
 
@@ -674,7 +762,8 @@ export function createMultiplayer(scene, player) {
         return send({
             type: "join_room",
             roomCode: String(code).trim().toUpperCase(),
-            name: playerName
+            name: playerName,
+            appearance: player.getAppearance?.() || null
         });
     }
 
@@ -717,17 +806,14 @@ export function createMultiplayer(scene, player) {
     function update(deltaTime) {
         const safeDelta = Math.min(deltaTime, 0.05);
 
-        // Smooth remote player movement.
         for (const remote of remotePlayers.values()) {
             remote.mesh.position.lerp(
                 remote.targetPosition,
                 Math.min(1, safeDelta * 12)
             );
 
-            // Rotate the energy ring.
             remote.aura.rotation.z += safeDelta * 1.5;
 
-            // Animate floating energy particles.
             for (let i = 0; i < remote.particles.length; i++) {
                 const particle = remote.particles[i];
 
@@ -758,7 +844,8 @@ export function createMultiplayer(scene, player) {
             },
             rotation: {
                 y: player.camera?.rotation?.y ?? 0
-            }
+            },
+            appearance: player.getAppearance?.() || null
         });
     }
 
@@ -785,6 +872,9 @@ export function createMultiplayer(scene, player) {
         leaveRoom,
         disconnect,
         update,
-        getState
+        getState,
+        remotePlayers,
+        getPlayerId: () => playerId,
+        send
     };
 }

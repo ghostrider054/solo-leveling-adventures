@@ -617,6 +617,8 @@ export function createWorld(scene) {
     // ADVENTURE CLUB, HUNTERS ASSOCIATION & CITIZENS
     // ---------------------------------------------
 
+
+    // Inside createWorld(scene):
     const landmarks = {};
 
     function createAdventureClub(x = 24, z = 18) {
@@ -625,23 +627,42 @@ export function createWorld(scene) {
         club.position.set(x, y, z);
 
         const hall = new THREE.Mesh(
-            new THREE.BoxGeometry(16, 7, 14),
-            materials.building
+            new THREE.BoxGeometry(16, 6.5, 14),
+            materials.wood
         );
-        hall.position.y = 3.5;
+        hall.position.y = 3.25;
         hall.castShadow = true;
         hall.receiveShadow = true;
 
         const roof = new THREE.Mesh(
-            new THREE.BoxGeometry(17.5, 1.8, 15.5),
-            materials.roof
+            new THREE.ConeGeometry(13.5, 5.5, 4),
+            materials.leaves
         );
-        roof.position.y = 7.9;
+        roof.position.y = 9.25;
+        roof.rotation.y = Math.PI / 4;
         roof.castShadow = true;
+
+        const signBoard = new THREE.Mesh(
+            new THREE.BoxGeometry(8, 1.4, 0.5),
+            new THREE.MeshStandardMaterial({
+                color: 0x10b981,
+                emissive: 0x065f46,
+                emissiveIntensity: 0.45
+            })
+        );
+        signBoard.position.set(0, 5.4, 7.35);
+
+        const pillarGeo = new THREE.CylinderGeometry(0.45, 0.55, 6.5, 8);
+        for (const px of [-5.5, 5.5]) {
+            const pillar = new THREE.Mesh(pillarGeo, materials.stone);
+            pillar.position.set(px, 3.25, 7.6);
+            pillar.castShadow = true;
+            club.add(pillar);
+        }
 
         const counter = new THREE.Mesh(
             new THREE.BoxGeometry(6, 1.3, 1.5),
-            materials.wood
+            materials.stone
         );
         counter.position.set(0, 0.65, 3);
 
@@ -652,7 +673,7 @@ export function createWorld(scene) {
         waiter.position.set(0, 1.2, 1.5);
         waiter.castShadow = true;
 
-        club.add(hall, roof, counter, waiter);
+        club.add(hall, roof, signBoard, counter, waiter);
         worldGroup.add(club);
 
         addWallCollider(x, z, 16, 14);
@@ -667,6 +688,8 @@ export function createWorld(scene) {
         });
 
         landmarks.adventureClub = {
+            x,
+            z,
             pos: new THREE.Vector3(x, y, z + 8.5),
             waiterPos: new THREE.Vector3(x, y, z + 4.5)
         };
@@ -677,29 +700,53 @@ export function createWorld(scene) {
         const association = new THREE.Group();
         association.position.set(x, y, z);
 
-        const assocTower = new THREE.Mesh(
-            new THREE.BoxGeometry(12, 12, 12),
+        const base = new THREE.Mesh(
+            new THREE.BoxGeometry(15, 11, 15),
             materials.stone
         );
-        assocTower.position.y = 6;
-        assocTower.castShadow = true;
-        assocTower.receiveShadow = true;
+        base.position.y = 5.5;
+        base.castShadow = true;
+        base.receiveShadow = true;
+
+        const upperTower = new THREE.Mesh(
+            new THREE.BoxGeometry(9, 14, 9),
+            materials.building
+        );
+        upperTower.position.y = 18;
+        upperTower.castShadow = true;
+
+        const spire = new THREE.Mesh(
+            new THREE.ConeGeometry(6.8, 7, 4),
+            materials.roof
+        );
+        spire.position.y = 28.5;
+        spire.rotation.y = Math.PI / 4;
+
+        const beacon = new THREE.Mesh(
+            new THREE.OctahedronGeometry(1.6, 0),
+            new THREE.MeshStandardMaterial({
+                color: 0xfbbf24,
+                emissive: 0xd97706,
+                emissiveIntensity: 0.85
+            })
+        );
+        beacon.position.y = 33.8;
 
         const assessor = new THREE.Mesh(
             new THREE.CapsuleGeometry(0.5, 1.2, 4, 8),
             new THREE.MeshStandardMaterial({ color: 0xfbbf24 })
         );
-        assessor.position.set(0, 1.2, 7.2);
+        assessor.position.set(0, 1.2, 8.2);
         assessor.castShadow = true;
 
-        association.add(assocTower, assessor);
+        association.add(base, upperTower, spire, beacon, assessor);
         worldGroup.add(association);
 
-        addWallCollider(x, z, 12, 12);
+        addWallCollider(x, z, 15, 15);
         registerDoor({
             x: x - 1.3,
             y,
-            z: z + 6.15,
+            z: z + 7.65,
             width: 2.6,
             height: 3.6,
             thickness: 0.25,
@@ -707,7 +754,9 @@ export function createWorld(scene) {
         });
 
         landmarks.huntersAssociation = {
-            pos: new THREE.Vector3(x, y, z + 8.5)
+            x,
+            z,
+            pos: new THREE.Vector3(x, y, z + 9.2)
         };
     }
 
@@ -939,5 +988,101 @@ export function createQuestNavLine(scene) {
         posAttr.setXYZ(0, playerPos.x, playerPos.y + 0.5, playerPos.z);
         posAttr.setXYZ(1, tx, ty, tz);
         posAttr.needsUpdate = true;
+    };
+}
+export function createTopRightMinimap(worldApi) {
+    const size = 190;
+    const canvas = document.createElement("canvas");
+    canvas.id = "topRightMinimap";
+    canvas.width = size;
+    canvas.height = size;
+    Object.assign(canvas.style, {
+        position: "fixed",
+        top: "14px",
+        right: "14px",
+        width: `${size}px`,
+        height: `${size}px`,
+        borderRadius: "10px",
+        border: "2px solid rgba(148, 163, 184, 0.7)",
+        background: "rgba(10, 15, 28, 0.85)",
+        boxShadow: "0 6px 20px rgba(0, 0, 0, 0.45)",
+        zIndex: "30",
+        pointerEvents: "none"
+    });
+    document.body.appendChild(canvas);
+
+    const ctx = canvas.getContext("2d");
+    const radiusWorld = worldApi?.worldRadius || 490;
+    const scale = (size * 0.44) / radiusWorld;
+    const cx = size / 2;
+    const cy = size / 2;
+
+    return function updateMinimap(playerPos, yaw = 0) {
+        ctx.clearRect(0, 0, size, size);
+
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radiusWorld * scale, 0, Math.PI * 2);
+        ctx.stroke();
+
+        for (const r of worldApi?.regions || []) {
+            ctx.fillStyle = `#${r.color.toString(16).padStart(6, "0")}44`;
+            ctx.beginPath();
+            ctx.arc(
+                cx + r.x * scale,
+                cy + r.z * scale,
+                Math.max(4, r.radius * scale),
+                0,
+                Math.PI * 2
+            );
+            ctx.fill();
+        }
+
+        const club = worldApi?.landmarks?.adventureClub;
+        if (club) {
+            const mx = cx + club.x * scale;
+            const my = cy + club.z * scale;
+            ctx.fillStyle = "#10b981";
+            ctx.fillRect(mx - 4, my - 4, 8, 8);
+            ctx.fillStyle = "#ecfdf5";
+            ctx.font = "bold 9px sans-serif";
+            ctx.fillText("CLUB", mx - 11, my - 6);
+        }
+
+        const assoc = worldApi?.landmarks?.huntersAssociation;
+        if (assoc) {
+            const mx = cx + assoc.x * scale;
+            const my = cy + assoc.z * scale;
+            ctx.fillStyle = "#fbbf24";
+            ctx.beginPath();
+            ctx.moveTo(mx, my - 5);
+            ctx.lineTo(mx + 5, my);
+            ctx.lineTo(mx, my + 5);
+            ctx.lineTo(mx - 5, my);
+            ctx.closePath();
+            ctx.fill();
+            ctx.fillStyle = "#fef3c7";
+            ctx.font = "bold 9px sans-serif";
+            ctx.fillText("ASSOC", mx - 14, my + 13);
+        }
+
+        if (playerPos) {
+            const px = cx + THREE.MathUtils.clamp(playerPos.x, -radiusWorld, radiusWorld) * scale;
+            const py = cy + THREE.MathUtils.clamp(playerPos.z, -radiusWorld, radiusWorld) * scale;
+
+            ctx.save();
+            ctx.translate(px, py);
+            ctx.rotate(-yaw);
+            ctx.fillStyle = "#38bdf8";
+            ctx.beginPath();
+            ctx.moveTo(0, -6);
+            ctx.lineTo(4.5, 5);
+            ctx.lineTo(0, 2.5);
+            ctx.lineTo(-4.5, 5);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
     };
 }

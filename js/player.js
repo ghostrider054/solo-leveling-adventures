@@ -1,4 +1,3 @@
-
 import * as THREE from "three";
 
 export function createPlayer(camera, world = null) {
@@ -24,6 +23,14 @@ export function createPlayer(camera, world = null) {
 
         gold: 500,
         manaStones: 0
+    };
+
+    const appearance = {
+        gender: "male", // "male" | "female"
+        hairStyle: "spiky", // "spiky" | "short" | "long" | "ponytail"
+        hairColor: "#0b0d17",
+        skinColor: "#b98d79",
+        auraColor: "#762aff"
     };
 
     const movement = {
@@ -54,6 +61,9 @@ export function createPlayer(camera, world = null) {
     const worldLimit = world?.worldRadius || 490;
     let obstacleProvider = null;
 
+    // Tracks dungeon cave floor Y when teleported underground (e.g., CAVE_ORIGIN.y = -200)
+    let activeCaveFloorY = null;
+
     function setObstacleProvider(provider) {
         obstacleProvider = typeof provider === "function" ? provider : null;
     }
@@ -79,7 +89,6 @@ export function createPlayer(camera, world = null) {
                 continue;
             }
 
-            // Skip vertical overlap check if minY/maxY aren't provided
             if (
                 Number.isFinite(obs.minY) &&
                 Number.isFinite(obs.maxY) &&
@@ -111,7 +120,6 @@ export function createPlayer(camera, world = null) {
                     camera.position.x += (dx / dist) * overlap;
                     camera.position.z += (dz / dist) * overlap;
                 } else {
-                    // Fallback if center is inside AABB
                     const penLeft = Math.abs(camera.position.x - obs.minX);
                     const penRight = Math.abs(obs.maxX - camera.position.x);
                     const penBack = Math.abs(camera.position.z - obs.minZ);
@@ -128,6 +136,22 @@ export function createPlayer(camera, world = null) {
     }
 
     // ---------------------------------------------
+    // TERRAIN & CAVE FLOOR HEIGHT
+    // ---------------------------------------------
+
+    function getGroundHeight(x, z) {
+        if (Number.isFinite(activeCaveFloorY)) {
+            return activeCaveFloorY;
+        }
+
+        if (world && typeof world.getHeight === "function") {
+            return world.getHeight(x, z);
+        }
+
+        return 0;
+    }
+
+    // ---------------------------------------------
     // INITIAL POSITION
     // ---------------------------------------------
 
@@ -136,18 +160,6 @@ export function createPlayer(camera, world = null) {
         getGroundHeight(0, 0) + movement.groundOffset,
         10
     );
-
-    // ---------------------------------------------
-    // TERRAIN HEIGHT
-    // ---------------------------------------------
-
-    function getGroundHeight(x, z) {
-        if (world && typeof world.getHeight === "function") {
-            return world.getHeight(x, z);
-        }
-
-        return 0;
-    }
 
     function updateGroundPosition() {
         const groundHeight = getGroundHeight(
@@ -174,7 +186,6 @@ export function createPlayer(camera, world = null) {
     function calculateMovement(input) {
         direction.set(0, 0, 0);
 
-        // Camera direction projected onto the ground.
         camera.getWorldDirection(forward);
         forward.y = 0;
         forward.normalize();
@@ -228,29 +239,38 @@ export function createPlayer(camera, world = null) {
         camera.position.z += velocity.z * deltaTime;
         resolveHorizontalCollisions();
 
-        // Keep the player inside the world.
-        const distance = Math.hypot(
-            camera.position.x,
-            camera.position.z
-        );
+        if (Number.isFinite(activeCaveFloorY)) {
+            const caveDist = Math.hypot(camera.position.x, camera.position.z);
+            const maxCaveRadius = 36;
+            if (caveDist > maxCaveRadius) {
+                const s = maxCaveRadius / caveDist;
+                camera.position.x *= s;
+                camera.position.z *= s;
+                velocity.x = 0;
+                velocity.z = 0;
+            }
+        } else {
+            const distance = Math.hypot(
+                camera.position.x,
+                camera.position.z
+            );
 
-        if (distance > worldLimit - 3) {
-            const scale = (worldLimit - 3) / distance;
+            if (distance > worldLimit - 3) {
+                const scale = (worldLimit - 3) / distance;
 
-            camera.position.x *= scale;
-            camera.position.z *= scale;
+                camera.position.x *= scale;
+                camera.position.z *= scale;
 
-            velocity.x = 0;
-            velocity.z = 0;
+                velocity.x = 0;
+                velocity.z = 0;
+            }
         }
 
-        // Jump
         if (input.jump && movement.isGrounded) {
             movement.verticalVelocity = movement.jumpForce;
             movement.isGrounded = false;
         }
 
-        // Gravity
         movement.verticalVelocity -= movement.gravity * deltaTime;
 
         camera.position.y += movement.verticalVelocity * deltaTime;
@@ -271,11 +291,49 @@ export function createPlayer(camera, world = null) {
 
         updateMovement(safeDelta, input);
 
-        // Regenerate mana gradually.
         stats.mana = Math.min(
             stats.maxMana,
             stats.mana + 4 * safeDelta
         );
+    }
+
+    // ---------------------------------------------
+    // CHARACTER CUSTOMIZATION
+    // ---------------------------------------------
+
+    function setAppearance(next = {}) {
+        if (!next || typeof next !== "object") {
+            return { ...appearance };
+        }
+
+        if (next.gender === "male" || next.gender === "female") {
+            appearance.gender = next.gender;
+        }
+
+        if (
+            typeof next.hairStyle === "string" &&
+            ["spiky", "short", "long", "ponytail"].includes(next.hairStyle)
+        ) {
+            appearance.hairStyle = next.hairStyle;
+        }
+
+        if (typeof next.hairColor === "string" && /^#[0-9a-fA-F]{6}$/.test(next.hairColor)) {
+            appearance.hairColor = next.hairColor;
+        }
+
+        if (typeof next.skinColor === "string" && /^#[0-9a-fA-F]{6}$/.test(next.skinColor)) {
+            appearance.skinColor = next.skinColor;
+        }
+
+        if (typeof next.auraColor === "string" && /^#[0-9a-fA-F]{6}$/.test(next.auraColor)) {
+            appearance.auraColor = next.auraColor;
+        }
+
+        return { ...appearance };
+    }
+
+    function getAppearance() {
+        return { ...appearance };
     }
 
     // ---------------------------------------------
@@ -440,6 +498,12 @@ export function createPlayer(camera, world = null) {
             return false;
         }
 
+        if (y <= -100) {
+            activeCaveFloorY = -200;
+        } else if (y > -50) {
+            activeCaveFloorY = null;
+        }
+
         camera.position.set(x, y, z);
 
         velocity.set(0, 0, 0);
@@ -453,6 +517,7 @@ export function createPlayer(camera, world = null) {
     function getState() {
         return {
             ...stats,
+            appearance: getAppearance(),
 
             position: {
                 x: camera.position.x,
@@ -506,6 +571,10 @@ export function createPlayer(camera, world = null) {
             stats.rank = data.rank;
         }
 
+        if (data.appearance && typeof data.appearance === "object") {
+            setAppearance(data.appearance);
+        }
+
         if (data.position) {
             setPosition(
                 data.position.x,
@@ -541,6 +610,8 @@ export function createPlayer(camera, world = null) {
         setPosition,
         getGroundHeight,
         setObstacleProvider,
+        setAppearance,
+        getAppearance,
 
         getAttackPower: () => stats.attack,
         getState,
