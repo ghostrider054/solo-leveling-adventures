@@ -16,8 +16,7 @@ export function createMultiplayer(scene, player) {
     let connectionStatus = "disconnected";
     let lastError = "";
 
-    let serverUrl = "ws://localhost:3001/ws";
-
+    let serverUrl = "wss://solo-leveling-adventures.onrender.com/ws";
     // --------------------------------------------------
     // SHADOW HUNTER MATERIALS
     // --------------------------------------------------

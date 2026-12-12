@@ -237,7 +237,7 @@ function startGame() {
 
     gameStarted = true;
     // Connect to local multiplayer server
-    multiplayer.connect("ws://localhost:3001/ws");
+    multiplayer.connect("wss://solo-leveling-adventures.onrender.com/ws");
 
     if (startScreen) {
         startScreen.style.display = "none";
