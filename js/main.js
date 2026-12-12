@@ -1,13 +1,12 @@
-
 import * as THREE from "three";
 
-import { createWorld } from "./world.js";
+import { createWorld, createQuestNavLine } from "./world.js";
 import { createPlayer } from "./player.js";
 import { createControls } from "./controls.js";
 import { createCombat } from "./combat.js";
 import { createUI } from "./ui.js";
 import { createDungeonSystem } from "./dungeons.js";
-import { createQuestSystem } from "./quests.js";
+import { createQuestSystem, RANK_ORDER } from "./quests.js";
 import { createInventory } from "./inventory.js";
 import { createSaveSystem } from "./saveSystem.js";
 import { createMonsterSystem } from "./monsters.js";
@@ -70,6 +69,7 @@ scene.add(sun);
 // --------------------------------------------------
 
 const world = createWorld(scene);
+const updateNavLine = createQuestNavLine(scene);
 
 const player = createPlayer(camera, world);
 const doorSystem = createDoorSystem(scene, {
@@ -97,6 +97,13 @@ const combat = createCombat(scene, player, world);
 const multiplayer = createMultiplayer(scene, player);
 const inventory = createInventory(player);
 
+const hunterProgression = {
+    rank: "E",
+    kills: 0,
+    teamId: null,
+    teammateId: null
+};
+
 const monsterPlayer = {
     getPosition: () => player.getPosition(),
     takeDamage: amount => player.takeDamage(amount),
@@ -107,6 +114,7 @@ const monsterPlayer = {
 
 const monsterSystem = createMonsterSystem(scene, monsterPlayer);
 combat.setMonsterSystem(monsterSystem);
+
 // DUNGEON MONSTER MANAGEMENT
 let dungeonMonsters = [];
 let currentDungeonBoss = null;
@@ -158,10 +166,9 @@ function spawnDungeonWave(dungeon) {
         }
     }
 
-    
-
     console.log(`${dungeon.name}: dungeon enemies spawned.`);
 }
+
 // Spawn boss after all normal monsters are defeated
 function updateDungeonProgress() {
     const dungeon = dungeons.getActiveDungeon();
@@ -188,6 +195,7 @@ function updateDungeonProgress() {
         }
     }
 }
+
 // Give quests access to inventory gold rewards.
 const questPlayer = {
     gainExperience: amount => player.gainExperience(amount),
@@ -217,13 +225,93 @@ const saveSystem = createSaveSystem();
 const ui = createUI();
 
 // --------------------------------------------------
+// ADVENTURE CLUB, HUNTERS ASSOCIATION & CO-OP TEAM
+// --------------------------------------------------
+
+function assignWaiterQuest() {
+    const available = quests.getAvailableQuestsForRank(hunterProgression.rank);
+    if (!available.length) {
+        ui.showMessage(`Waiter: No new ${hunterProgression.rank}-Rank quests available.`);
+        return;
+    }
+
+    const current = quests.getTrackedQuest();
+    const nextQuest =
+        available.find(q => current && q.id !== current.id && !q.completed) ||
+        available.find(q => !q.completed) ||
+        available[0];
+
+    quests.setTrackedQuest(nextQuest.id);
+    ui.showMessage(
+        `Waiter gave [${nextQuest.rank}-Rank] "${nextQuest.title}" — follow the navigation line!`
+    );
+}
+
+function assessHunterRank() {
+    const rankIndex = RANK_ORDER.indexOf(hunterProgression.rank);
+    const nextRank = RANK_ORDER[rankIndex + 1];
+    const completedCount = quests.getCompletedQuests().length;
+    const neededKills = (rankIndex + 1) * 3;
+    const neededQuests = Math.max(1, rankIndex + 1);
+
+    if (!nextRank) {
+        ui.showMessage(`Hunters Association: You are already ${hunterProgression.rank}-Rank!`);
+        return;
+    }
+
+    if (hunterProgression.kills >= neededKills || completedCount >= neededQuests) {
+        hunterProgression.rank = nextRank;
+        ui.showMessage(`Rank Assessment Passed! You are now a ${nextRank}-Rank Hunter.`);
+    } else {
+        ui.showMessage(
+            `Rank ${hunterProgression.rank}: Defeat ${neededKills} monsters or complete ${neededQuests} quest(s) for ${nextRank}-Rank.`
+        );
+    }
+}
+
+function getNearbyRemotePlayerId(maxDist = 6) {
+    const myPos = player.getPosition();
+    const remoteMap = multiplayer.remotePlayers || multiplayer.players || {};
+
+    for (const [peerId, peer] of Object.entries(remoteMap)) {
+        const peerPos = peer?.position || peer?.pos || peer?.mesh?.position;
+        if (!peerPos) continue;
+
+        const dist = Math.hypot(peerPos.x - myPos.x, peerPos.z - myPos.z);
+        if (dist <= maxDist) {
+            return peerId;
+        }
+    }
+    return null;
+}
+
+function tryFormNearbyTeam() {
+    const peerId = getNearbyRemotePlayerId(6);
+    if (!peerId) return false;
+
+    const localId = multiplayer.playerId || multiplayer.id || "local";
+    hunterProgression.teamId = `team_${[localId, peerId].sort().join("_")}`;
+    hunterProgression.teammateId = peerId;
+
+    if (typeof multiplayer.send === "function") {
+        multiplayer.send({
+            type: "team_link",
+            from: localId,
+            to: peerId,
+            teamId: hunterProgression.teamId
+        });
+    }
+
+    ui.showMessage(`Team formed with player ${peerId}! Quests will progress together.`);
+    return true;
+}
+
+// --------------------------------------------------
 // GAME STATE
 // --------------------------------------------------
 
 let gameStarted = false;
 let previousTime = performance.now();
-
-const clock = new THREE.Clock();
 
 const startScreen = document.getElementById("startScreen");
 const startButton = document.getElementById("startBtn");
@@ -236,7 +324,7 @@ function startGame() {
     if (gameStarted) return;
 
     gameStarted = true;
-    // Connect to local multiplayer server
+    // Connect to multiplayer server
     multiplayer.connect("wss://solo-leveling-adventures.onrender.com/ws");
 
     if (startScreen) {
@@ -299,68 +387,80 @@ window.addEventListener("keydown", event => {
 
     if (event.repeat) return;
 
+    const activeTag = document.activeElement?.tagName;
+    if (activeTag === "INPUT" || activeTag === "TEXTAREA") return;
+
     const key = event.key.toLowerCase();
 
-    // E: Enter or exit a dungeon
-    // E: Enter or exit a dungeon
-if (key === "e") {
-    const activeDungeon = dungeons.getActiveDungeon();
+    // E: Co-op team near another player, or enter/exit a dungeon
+    if (key === "e") {
+        const activeDungeon = dungeons.getActiveDungeon();
 
-    if (activeDungeon) {
-        clearDungeonMonsters();
+        if (activeDungeon) {
+            clearDungeonMonsters();
 
-        dungeons.exitDungeon();
+            dungeons.exitDungeon();
 
-        ui.showMessage("You left the dungeon.");
-    } else {
-        const nearbyDungeon = dungeons.getNearbyDungeon();
+            ui.showMessage("You left the dungeon.");
+        } else if (!tryFormNearbyTeam()) {
+            const nearbyDungeon = dungeons.getNearbyDungeon();
 
-        if (nearbyDungeon) {
-            const entered = dungeons.enterDungeon(nearbyDungeon);
+            if (nearbyDungeon) {
+                const entered = dungeons.enterDungeon(nearbyDungeon);
 
-            if (entered) {
-                spawnDungeonWave(nearbyDungeon);
+                if (entered) {
+                    spawnDungeonWave(nearbyDungeon);
 
-                ui.showMessage(
-                    `Entered ${nearbyDungeon.name}!`
-                );
+                    ui.showMessage(
+                        `Entered ${nearbyDungeon.name}!`
+                    );
+                }
+            } else {
+                ui.showMessage("No nearby player or dungeon.");
             }
-        } else {
-            ui.showMessage("No dungeon nearby.");
         }
     }
-}
 
+    // P: Create multiplayer room
+    if (key === "p") {
+        const name = prompt("Enter your hunter name:");
 
- // P: Create multiplayer room
-if (key === "p") {
-    const name = prompt("Enter your hunter name:");
-
-    if (name) {
-        multiplayer.createRoom(name);
-        ui.showMessage("Creating multiplayer room...");
+        if (name) {
+            multiplayer.createRoom(name);
+            ui.showMessage("Creating multiplayer room...");
+        }
     }
-}
 
-// O: Join a multiplayer room
-if (key === "o") {
-    const roomCode = prompt("Enter your friend's room code:");
-    const name = prompt("Enter your hunter name:");
+    // O: Join a multiplayer room
+    if (key === "o") {
+        const roomCode = prompt("Enter your friend's room code:");
+        const name = prompt("Enter your hunter name:");
 
-    if (roomCode && name) {
-        multiplayer.joinRoom(roomCode, name);
-        ui.showMessage("Joining multiplayer room...");
+        if (roomCode && name) {
+            multiplayer.joinRoom(roomCode, name);
+            ui.showMessage("Joining multiplayer room...");
+        }
     }
-}
 
-// L: Leave multiplayer room
-if (key === "l") {
-    multiplayer.leaveRoom();
-    ui.showMessage("Leaving multiplayer room...");
-}
-    // F: Save game
+    // L: Leave multiplayer room
+    if (key === "l") {
+        multiplayer.leaveRoom();
+        ui.showMessage("Leaving multiplayer room...");
+    }
+
+    // F: Talk to Adventure Club Waiter, assess rank at Hunters Association, or save game
     if (key === "f") {
-        saveCurrentGame();
+        const pos = player.getPosition();
+        const clubPos = world.landmarks?.adventureClub?.waiterPos || world.landmarks?.adventureClub?.pos;
+        const assocPos = world.landmarks?.huntersAssociation?.pos;
+
+        if (clubPos && pos.distanceTo(clubPos) <= 9) {
+            assignWaiterQuest();
+        } else if (assocPos && pos.distanceTo(assocPos) <= 9) {
+            assessHunterRank();
+        } else {
+            saveCurrentGame();
+        }
     }
 
     // I: Display inventory information
@@ -371,8 +471,8 @@ if (key === "l") {
             `Inventory: ${state.usedSlots}/${state.capacity} slots | Gold: ${state.gold}`
         );
     }
+
     // G: Open or close nearby door
-// G: Open or close nearby door
     if (key === "g") {
         const nearest = doorSystem.getNearestDoor(camera.position);
         if (doorSystem.interact()) {
@@ -429,10 +529,12 @@ function updateGame(deltaTime) {
     updateDungeonProgress();
 
     multiplayer.update(deltaTime);
-    
+
     dungeons.update(deltaTime);
 
     doorSystem.update(deltaTime);
+
+    updateNavLine(player.getPosition(), quests.getTrackedQuest(), world.getHeight);
 
     ui.update(player.getState());
 

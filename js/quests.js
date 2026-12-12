@@ -1,4 +1,10 @@
+export const RANK_ORDER = ["E", "D", "C", "B", "A", "S"];
 
+export function isRankUnlocked(playerRank, requiredRank) {
+    const pIdx = RANK_ORDER.indexOf(playerRank || "E");
+    const rIdx = RANK_ORDER.indexOf(requiredRank || "E");
+    return pIdx !== -1 && rIdx !== -1 && pIdx >= rIdx;
+}
 export function createQuestSystem(player) {
     let nextQuestId = 1;
 

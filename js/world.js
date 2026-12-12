@@ -614,6 +614,153 @@ export function createWorld(scene) {
     }
 
     // ---------------------------------------------
+    // ADVENTURE CLUB, HUNTERS ASSOCIATION & CITIZENS
+    // ---------------------------------------------
+
+    const landmarks = {};
+
+    function createAdventureClub(x = 24, z = 18) {
+        const y = getHeight(x, z);
+        const club = new THREE.Group();
+        club.position.set(x, y, z);
+
+        const hall = new THREE.Mesh(
+            new THREE.BoxGeometry(16, 7, 14),
+            materials.building
+        );
+        hall.position.y = 3.5;
+        hall.castShadow = true;
+        hall.receiveShadow = true;
+
+        const roof = new THREE.Mesh(
+            new THREE.BoxGeometry(17.5, 1.8, 15.5),
+            materials.roof
+        );
+        roof.position.y = 7.9;
+        roof.castShadow = true;
+
+        const counter = new THREE.Mesh(
+            new THREE.BoxGeometry(6, 1.3, 1.5),
+            materials.wood
+        );
+        counter.position.set(0, 0.65, 3);
+
+        const waiter = new THREE.Mesh(
+            new THREE.CapsuleGeometry(0.45, 1.1, 4, 8),
+            new THREE.MeshStandardMaterial({ color: 0x38bdf8 })
+        );
+        waiter.position.set(0, 1.2, 1.5);
+        waiter.castShadow = true;
+
+        club.add(hall, roof, counter, waiter);
+        worldGroup.add(club);
+
+        addWallCollider(x, z, 16, 14);
+        registerDoor({
+            x: x - 1.3,
+            y,
+            z: z + 7.15,
+            width: 2.6,
+            height: 3.6,
+            thickness: 0.25,
+            yaw: 0
+        });
+
+        landmarks.adventureClub = {
+            pos: new THREE.Vector3(x, y, z + 8.5),
+            waiterPos: new THREE.Vector3(x, y, z + 4.5)
+        };
+    }
+
+    function createHuntersAssociation(x = -24, z = 18) {
+        const y = getHeight(x, z);
+        const association = new THREE.Group();
+        association.position.set(x, y, z);
+
+        const assocTower = new THREE.Mesh(
+            new THREE.BoxGeometry(12, 12, 12),
+            materials.stone
+        );
+        assocTower.position.y = 6;
+        assocTower.castShadow = true;
+        assocTower.receiveShadow = true;
+
+        const assessor = new THREE.Mesh(
+            new THREE.CapsuleGeometry(0.5, 1.2, 4, 8),
+            new THREE.MeshStandardMaterial({ color: 0xfbbf24 })
+        );
+        assessor.position.set(0, 1.2, 7.2);
+        assessor.castShadow = true;
+
+        association.add(assocTower, assessor);
+        worldGroup.add(association);
+
+        addWallCollider(x, z, 12, 12);
+        registerDoor({
+            x: x - 1.3,
+            y,
+            z: z + 6.15,
+            width: 2.6,
+            height: 3.6,
+            thickness: 0.25,
+            yaw: 0
+        });
+
+        landmarks.huntersAssociation = {
+            pos: new THREE.Vector3(x, y, z + 8.5)
+        };
+    }
+
+    function pickWaypoint(maxRadius = 360) {
+        const angle = random() * Math.PI * 2;
+        const radius = random() * maxRadius;
+        const x = Math.cos(angle) * radius;
+        const z = Math.sin(angle) * radius;
+        return new THREE.Vector3(x, getHeight(x, z) + 1.0, z);
+    }
+
+    function createRoamingCitizens(count = 24) {
+        const citizens = [];
+        const geo = new THREE.CapsuleGeometry(0.4, 1.0, 4, 8);
+
+        for (let i = 0; i < count; i++) {
+            const mat = new THREE.MeshStandardMaterial({
+                color: new THREE.Color().setHSL(random(), 0.55, 0.55)
+            });
+            const mesh = new THREE.Mesh(geo, mat);
+            const start = pickWaypoint(360);
+            mesh.position.copy(start);
+            mesh.castShadow = true;
+            worldGroup.add(mesh);
+
+            citizens.push({
+                mesh,
+                target: pickWaypoint(360),
+                speed: 2.2 + random() * 1.6
+            });
+        }
+
+        return function updateCitizens(dt) {
+            for (const c of citizens) {
+                const dx = c.target.x - c.mesh.position.x;
+                const dz = c.target.z - c.mesh.position.z;
+                const dist = Math.hypot(dx, dz);
+
+                if (dist < 1.6) {
+                    c.target = pickWaypoint(360);
+                } else {
+                    const vx = dx / dist;
+                    const vz = dz / dist;
+                    c.mesh.position.x += vx * c.speed * dt;
+                    c.mesh.position.z += vz * c.speed * dt;
+                    c.mesh.position.y = getHeight(c.mesh.position.x, c.mesh.position.z) + 1.0;
+                    c.mesh.rotation.y = Math.atan2(vx, vz);
+                }
+            }
+        };
+    }
+
+    // ---------------------------------------------
     // RIVER
     // ---------------------------------------------
 
@@ -678,6 +825,9 @@ export function createWorld(scene) {
     generateForbiddenZone();
     generateCity();
     generateRoads();
+    createAdventureClub(24, 18);
+    createHuntersAssociation(-24, 18);
+    const updateCitizens = createRoamingCitizens(24);
     createRiver();
     createWorldBoundary();
 
@@ -720,6 +870,7 @@ export function createWorld(scene) {
 
     function update(deltaTime, playerPosition) {
         terrainSystem.update(deltaTime);
+        updateCitizens(deltaTime);
 
         if (!playerPosition) return;
 
@@ -751,6 +902,42 @@ export function createWorld(scene) {
         update,
         worldRadius: WORLD_RADIUS,
         getStaticObstacles: () => staticObstacles,
-        getDoorConfigs: () => doorConfigs
+        getDoorConfigs: () => doorConfigs,
+        landmarks
+    };
+}
+
+export function createQuestNavLine(scene) {
+    const material = new THREE.LineBasicMaterial({
+        color: 0x22d3ee
+    });
+
+    const geometry = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(),
+        new THREE.Vector3()
+    ]);
+
+    const line = new THREE.Line(geometry, material);
+    line.name = "QuestNavigationLine";
+    line.visible = false;
+    scene.add(line);
+
+    return function updateNavLine(playerPos, quest, getHeightFn = null) {
+        if (!playerPos || !quest || !quest.targetPos || quest.claimed) {
+            line.visible = false;
+            return;
+        }
+
+        const tx = quest.targetPos.x;
+        const tz = quest.targetPos.z;
+        const ty = typeof getHeightFn === "function"
+            ? getHeightFn(tx, tz) + 1.2
+            : (quest.targetPos.y ?? 1.0) + 1.0;
+
+        line.visible = true;
+        const posAttr = line.geometry.attributes.position;
+        posAttr.setXYZ(0, playerPos.x, playerPos.y + 0.5, playerPos.z);
+        posAttr.setXYZ(1, tx, ty, tz);
+        posAttr.needsUpdate = true;
     };
 }
