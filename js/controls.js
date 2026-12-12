@@ -81,6 +81,25 @@ export function createControls(camera) {
             canvas.requestPointerLock();
         }
     }
+    function togglePointerLock() {
+        const canvas = document.querySelector("#gameContainer canvas");
+        if (!canvas) return;
+        if (document.pointerLockElement === canvas) {
+            document.exitPointerLock();
+        } 
+        else {
+            canvas.requestPointerLock();
+        }
+    }
+
+window.addEventListener("keydown", (e) => {
+  const tag = document.activeElement?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA") return;
+
+  if (e.key === "Shift") {
+    togglePointerLock();
+  }
+});
 
     // ======================================
     // INPUT DATA
